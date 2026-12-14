@@ -19,12 +19,15 @@ import kotlinx.coroutines.tasks.await
 import java.util.UUID
 
 class DhaariRepository(
-    private val db: FirebaseFirestore,
-    private val auth: FirebaseAuth,
+    private val db: FirebaseFirestore?,
+    private val auth: FirebaseAuth?,
     private val localCache: LocalCacheStore
 ) {
+    private fun requireDb(): FirebaseFirestore =
+        db ?: throw IllegalStateException("Firebase is not configured in this build.")
+
     private fun requireUserId(): String =
-        auth.currentUser?.uid?.takeIf { it.isNotBlank() }
+        auth?.currentUser?.uid?.takeIf { it.isNotBlank() }
             ?: throw IllegalStateException("User must be signed in with Google before accessing Firestore.")
 
     private fun unwrapFirestoreFlowError(error: Throwable, uid: String, op: OperationType, path: String) {
@@ -33,7 +36,7 @@ class DhaariRepository(
             .firstOrNull()
         if (firestoreError == null && error is CancellationException) throw error
         val toLog = firestoreError ?: (error as? Exception)
-        if (toLog != null && auth.currentUser?.uid == uid) {
+        if (toLog != null && auth?.currentUser?.uid == uid) {
             handleFirestoreError(toLog, op, path)
         }
     }
@@ -41,14 +44,15 @@ class DhaariRepository(
     suspend fun ensureRemoteUserProfile(localState: LocalStudentState): Result<Unit> {
         var path = "users/unauthenticated"
         return try {
+            val firestore = requireDb()
             val uid = requireUserId()
-            val ref = db.collection("users").document(uid)
+            val ref = firestore.collection("users").document(uid)
             path = ref.path
             val snap = ref.get().await()
             if (!snap.exists()) {
                 val doc = UserProfileDoc(
                     userId = uid,
-                    name = localState.name.ifBlank { auth.currentUser?.displayName ?: "Student" },
+                    name = localState.name.ifBlank { auth?.currentUser?.displayName ?: "Student" },
                     board = localState.board,
                     goal = localState.goal,
                     language = localState.language,
@@ -66,7 +70,7 @@ class DhaariRepository(
                 localState.goals.forEach { goal ->
                     val safeGoalId = goal.id.replace(Regex("[^a-zA-Z0-9_\\-]"), "_").take(120)
                         .ifBlank { UUID.randomUUID().toString() }
-                    db.collection("users").document(uid).collection("goals").document(safeGoalId)
+                    firestore.collection("users").document(uid).collection("goals").document(safeGoalId)
                         .set(
                             mapOf(
                                 "userId" to uid,
@@ -92,9 +96,14 @@ class DhaariRepository(
 
     fun observeUserProfile(uid: String): Flow<UserProfileDoc?> = flow {
         require(uid.isNotBlank())
+        val firestore = db
+        if (firestore == null) {
+            emit(null)
+            return@flow
+        }
         val path = "users/$uid"
         emitAll(
-            db.collection("users").document(uid)
+            firestore.collection("users").document(uid)
                 .snapshots()
                 .map { it.toObject(UserProfileDoc::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) }
                 .catch { error ->
@@ -106,9 +115,14 @@ class DhaariRepository(
 
     fun observeGoals(uid: String): Flow<List<PlannerGoalDoc>> = flow {
         require(uid.isNotBlank())
+        val firestore = db
+        if (firestore == null) {
+            emit(emptyList())
+            return@flow
+        }
         val path = "users/$uid/goals"
         emitAll(
-            db.collection("users").document(uid).collection("goals")
+            firestore.collection("users").document(uid).collection("goals")
                 .snapshots()
                 .map { snapshot ->
                     snapshot.toObjects(PlannerGoalDoc::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
@@ -123,8 +137,9 @@ class DhaariRepository(
     suspend fun updateUserFields(fields: Map<String, Any>): Result<Unit> {
         var path = "users/unauthenticated"
         return try {
+            val firestore = requireDb()
             val uid = requireUserId()
-            val ref = db.collection("users").document(uid)
+            val ref = firestore.collection("users").document(uid)
             path = ref.path
             val payload = fields.toMutableMap().apply {
                 put("updatedAt", FieldValue.serverTimestamp())
@@ -142,9 +157,10 @@ class DhaariRepository(
     suspend fun upsertGoal(goal: LocalGoalItem): Result<Unit> {
         var path = "users/unauthenticated/goals"
         return try {
+            val firestore = requireDb()
             val uid = requireUserId()
             val safeId = goal.id.replace(Regex("[^a-zA-Z0-9_\\-]"), "_").take(120)
-            val ref = db.collection("users").document(uid).collection("goals").document(safeId)
+            val ref = firestore.collection("users").document(uid).collection("goals").document(safeId)
             path = ref.path
             val existingSnap = ref.get().await()
             if (existingSnap.exists()) {
@@ -184,9 +200,10 @@ class DhaariRepository(
     suspend fun deleteGoal(goalId: String): Result<Unit> {
         var path = "users/unauthenticated/goals/$goalId"
         return try {
+            val firestore = requireDb()
             val uid = requireUserId()
             val safeId = goalId.replace(Regex("[^a-zA-Z0-9_\\-]"), "_").take(120)
-            val ref = db.collection("users").document(uid).collection("goals").document(safeId)
+            val ref = firestore.collection("users").document(uid).collection("goals").document(safeId)
             path = ref.path
             ref.delete().await()
             Result.success(Unit)
@@ -200,9 +217,14 @@ class DhaariRepository(
 
     fun observeInstitutionOverrides(uid: String): Flow<List<InstitutionFirestoreDoc>> = flow {
         require(uid.isNotBlank())
+        val firestore = db
+        if (firestore == null) {
+            emit(emptyList())
+            return@flow
+        }
         val path = "institutions"
         emitAll(
-            db.collection("institutions")
+            firestore.collection("institutions")
                 .limit(50)
                 .snapshots()
                 .map { snapshot ->
@@ -217,9 +239,14 @@ class DhaariRepository(
 
     fun observeApprovedReviews(uid: String, institutionId: String): Flow<List<ReviewDoc>> = flow {
         require(uid.isNotBlank())
+        val firestore = db
+        if (firestore == null) {
+            emit(emptyList())
+            return@flow
+        }
         val path = "reviews"
         emitAll(
-            db.collection("reviews")
+            firestore.collection("reviews")
                 .whereEqualTo("institutionId", institutionId)
                 .whereEqualTo("status", "APPROVED")
                 .limit(50)
@@ -236,9 +263,14 @@ class DhaariRepository(
 
     fun observeAllReviewsForAdmin(uid: String): Flow<List<ReviewDoc>> = flow {
         require(uid.isNotBlank())
+        val firestore = db
+        if (firestore == null) {
+            emit(emptyList())
+            return@flow
+        }
         val path = "reviews"
         emitAll(
-            db.collection("reviews")
+            firestore.collection("reviews")
                 .orderBy("createdAt", Query.Direction.DESCENDING)
                 .limit(50)
                 .snapshots()
@@ -254,9 +286,14 @@ class DhaariRepository(
 
     fun observeReportsForAdmin(uid: String): Flow<List<ReviewReportDoc>> = flow {
         require(uid.isNotBlank())
+        val firestore = db
+        if (firestore == null) {
+            emit(emptyList())
+            return@flow
+        }
         val path = "review_reports"
         emitAll(
-            db.collection("review_reports")
+            firestore.collection("review_reports")
                 .limit(50)
                 .snapshots()
                 .map { snapshot ->
@@ -281,10 +318,11 @@ class DhaariRepository(
     ): Result<Unit> {
         var path = "reviews"
         return try {
+            val firestore = requireDb()
             val uid = requireUserId()
             require(text.trim().length >= 5) { "Review text must be at least 5 characters." }
             val revId = "rev_${UUID.randomUUID().toString().replace("-", "").take(16)}"
-            val ref = db.collection("reviews").document(revId)
+            val ref = firestore.collection("reviews").document(revId)
             path = ref.path
             val payload = mutableMapOf<String, Any>(
                 "userId" to uid,
@@ -314,9 +352,10 @@ class DhaariRepository(
     suspend fun reportReview(reviewId: String, institutionId: String, reason: String): Result<Unit> {
         var path = "review_reports"
         return try {
+            val firestore = requireDb()
             val uid = requireUserId()
             val repId = "rep_${UUID.randomUUID().toString().replace("-", "").take(16)}"
-            val ref = db.collection("review_reports").document(repId)
+            val ref = firestore.collection("review_reports").document(repId)
             path = ref.path
             ref.set(
                 mapOf(
@@ -339,10 +378,11 @@ class DhaariRepository(
     }
 
     suspend fun checkIsAdmin(): Boolean {
-        val user = auth.currentUser ?: return false
+        val firestore = db ?: return false
+        val user = auth?.currentUser ?: return false
         if (user.isEmailVerified && user.email == "uniqueprince0002@gmail.com") return true
         return try {
-            db.collection("admins").document(user.uid).get().await().exists()
+            firestore.collection("admins").document(user.uid).get().await().exists()
         } catch (e: CancellationException) {
             throw e
         } catch (_: Exception) {
@@ -353,10 +393,11 @@ class DhaariRepository(
     suspend fun seedSampleInstitutionsAsAdmin(institutions: List<Institution>): Result<Int> {
         var path = "institutions"
         return try {
+            val firestore = requireDb()
             requireUserId()
             var count = 0
             institutions.forEach { inst ->
-                val ref = db.collection("institutions").document(inst.id)
+                val ref = firestore.collection("institutions").document(inst.id)
                 path = ref.path
                 ref.set(
                     mapOf(
@@ -401,8 +442,9 @@ class DhaariRepository(
     ): Result<Unit> {
         val path = "institutions/$institutionId"
         return try {
+            val firestore = requireDb()
             requireUserId()
-            db.collection("institutions").document(institutionId).update(
+            firestore.collection("institutions").document(institutionId).update(
                 mapOf(
                     "minFeeInr" to minFeeInr.coerceAtLeast(0),
                     "maxFeeInr" to maxFeeInr.coerceAtLeast(minFeeInr),
@@ -423,8 +465,9 @@ class DhaariRepository(
     suspend fun moderateReviewAsAdmin(reviewId: String, status: String): Result<Unit> {
         val path = "reviews/$reviewId"
         return try {
+            val firestore = requireDb()
             requireUserId()
-            db.collection("reviews").document(reviewId).update(
+            firestore.collection("reviews").document(reviewId).update(
                 mapOf(
                     "status" to status,
                     "updatedAt" to FieldValue.serverTimestamp()

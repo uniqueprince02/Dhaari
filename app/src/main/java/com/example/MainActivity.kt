@@ -69,6 +69,7 @@ import com.example.ui.screens.SplashScreen
 import com.example.ui.theme.DhaariTheme
 import com.example.util.NetworkMonitor
 import com.google.firebase.Firebase
+import com.google.firebase.FirebaseApp
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.FirebaseUser
 import com.google.firebase.auth.auth
@@ -76,6 +77,7 @@ import com.google.firebase.firestore.FirebaseFirestore
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
+import kotlinx.coroutines.flow.flowOf
 
 internal fun FirebaseAuth.authStateFlow(): Flow<FirebaseUser?> = callbackFlow {
     val listener = FirebaseAuth.AuthStateListener { auth ->
@@ -100,14 +102,21 @@ class MainActivity : ComponentActivity() {
 }
 
 @Composable
-fun DhaariRootApp(auth: FirebaseAuth = Firebase.auth) {
+fun DhaariRootApp(auth: FirebaseAuth? = null) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val currentUser by auth.authStateFlow().collectAsStateWithLifecycle(initialValue = auth.currentUser)
+    val firebaseAvailable = remember(context) {
+        FirebaseApp.getApps(context).isNotEmpty() || FirebaseApp.initializeApp(context) != null
+    }
+    val resolvedAuth = remember(auth, firebaseAvailable) {
+        auth ?: if (firebaseAvailable) Firebase.auth else null
+    }
+    val currentUser by (resolvedAuth?.authStateFlow() ?: flowOf(null))
+        .collectAsStateWithLifecycle(initialValue = resolvedAuth?.currentUser)
     val uidKey = currentUser?.uid ?: "guest"
 
-    LaunchedEffect(Unit) {
-        if (auth.currentUser == null) {
+    LaunchedEffect(resolvedAuth) {
+        if (resolvedAuth != null && resolvedAuth.currentUser == null) {
             attemptAutoSignIn(
                 context = context,
                 credentialManager = CredentialManager.create(context),
@@ -125,9 +134,9 @@ fun DhaariRootApp(auth: FirebaseAuth = Firebase.auth) {
                 initializer {
                     val app = checkNotNull(this[APPLICATION_KEY])
                     val databaseId = app.getString(R.string.firestore_database_id)
-                    val db = FirebaseFirestore.getInstance(databaseId)
+                    val db = if (firebaseAvailable) FirebaseFirestore.getInstance(databaseId) else null
                     val localCache = LocalCacheStore(app)
-                    val repo = DhaariRepository(db, Firebase.auth, localCache)
+                    val repo = DhaariRepository(db, resolvedAuth, localCache)
                     DhaariViewModel(
                         currentUserId = currentUser?.uid,
                         repository = repo,
