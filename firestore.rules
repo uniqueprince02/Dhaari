@@ -1,0 +1,289 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global safety net: deny everything by default
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Shared Security Primitives ---
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isAdmin() {
+      return isSignedIn() && (
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid)) ||
+        ('email_verified' in request.auth.token &&
+         request.auth.token.email_verified == true &&
+         'email' in request.auth.token &&
+         request.auth.token.email == 'uniqueprince0002@gmail.com')
+      );
+    }
+
+    function isStringListBounded(val, maxItems) {
+      return val is list && val.size() <= maxItems && (val.size() == 0 || val[0] is string);
+    }
+
+    // --- Validation Blueprints ---
+    function isValidUserProfile(data) {
+      return data.userId is string && data.userId.size() <= 128 &&
+             data.name is string && data.name.size() >= 1 && data.name.size() <= 80 &&
+             data.board in ['SSLC', 'CBSE'] &&
+             data.goal in ['HIGHER_STUDIES', 'EARLY_JOB', 'NOT_SURE'] &&
+             data.language in ['en', 'kn'] &&
+             data.themeMode in ['SYSTEM', 'LIGHT', 'DARK'] &&
+             data.streakDays is int && data.streakDays >= 0 && data.streakDays <= 3650 &&
+             (!('lastActiveDate' in data) || (data.lastActiveDate is string && data.lastActiveDate.size() <= 32)) &&
+             (!('bookmarkedPathIds' in data) || isStringListBounded(data.bookmarkedPathIds, 30)) &&
+             (!('completedSkillIds' in data) || isStringListBounded(data.completedSkillIds, 200)) &&
+             (!('preparingExamIds' in data) || isStringListBounded(data.preparingExamIds, 30)) &&
+             (!('shortlistedCollegeIds' in data) || isStringListBounded(data.shortlistedCollegeIds, 10)) &&
+             (!('checkedDocIds' in data) || isStringListBounded(data.checkedDocIds, 30)) &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidGoal(data) {
+      return data.userId is string && data.userId.size() <= 128 &&
+             data.title is string && data.title.size() >= 1 && data.title.size() <= 160 &&
+             data.category in ['STUDY', 'EXAM_PREP', 'PROJECT', 'APPLICATION'] &&
+             data.dueDate is string && data.dueDate.size() <= 32 &&
+             data.completed is bool &&
+             data.reminderEnabled is bool &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidInstitution(data) {
+      return data.name is string && data.name.size() >= 2 && data.name.size() <= 200 &&
+             data.state is string && data.state.size() >= 2 && data.state.size() <= 80 &&
+             data.district is string && data.district.size() >= 2 && data.district.size() <= 80 &&
+             data.city is string && data.city.size() >= 2 && data.city.size() <= 80 &&
+             data.type in ['GOVERNMENT', 'AIDED', 'PRIVATE', 'DEEMED', 'AUTONOMOUS'] &&
+             data.level in ['SCHOOL', 'PUC', 'DIPLOMA', 'ITI', 'UG', 'PG'] &&
+             data.affiliation is string && data.affiliation.size() <= 120 &&
+             (!('establishedYear' in data) || (data.establishedYear is int && data.establishedYear >= 1800 && data.establishedYear <= 2035)) &&
+             data.minFeeInr is int && data.minFeeInr >= 0 && data.minFeeInr <= 50000000 &&
+             data.maxFeeInr is int && data.maxFeeInr >= data.minFeeInr && data.maxFeeInr <= 50000000 &&
+             data.rating is number && data.rating >= 0 && data.rating <= 5 &&
+             (!('nirfRank' in data) || (data.nirfRank is int && data.nirfRank >= 0 && data.nirfRank <= 1000)) &&
+             data.hostelAvailable is bool &&
+             data.medium is string && data.medium.size() <= 80 &&
+             data.source is string && data.source.size() >= 2 && data.source.size() <= 120 &&
+             data.lastUpdated is string && data.lastUpdated.size() <= 40 &&
+             (!('website' in data) || (data.website is string && data.website.size() <= 300)) &&
+             (!('phone' in data) || (data.phone is string && data.phone.size() <= 40)) &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidReview(data) {
+      return data.userId is string && data.userId.size() <= 128 &&
+             data.authorName is string && data.authorName.size() >= 1 && data.authorName.size() <= 80 &&
+             data.institutionId is string && isValidId(data.institutionId) &&
+             data.rating is int && data.rating >= 1 && data.rating <= 5 &&
+             data.course is string && data.course.size() >= 1 && data.course.size() <= 100 &&
+             data.year is int && data.year >= 1990 && data.year <= 2035 &&
+             data.text is string && data.text.size() >= 5 && data.text.size() <= 1000 &&
+             (!('pros' in data) || (data.pros is string && data.pros.size() <= 300)) &&
+             (!('cons' in data) || (data.cons is string && data.cons.size() <= 300)) &&
+             data.helpfulCount is int && data.helpfulCount >= 0 && data.helpfulCount <= 100000 &&
+             data.status in ['APPROVED', 'REMOVED'] &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidReviewReport(data) {
+      return data.reporterId is string && data.reporterId.size() <= 128 &&
+             data.reviewId is string && isValidId(data.reviewId) &&
+             data.institutionId is string && isValidId(data.institutionId) &&
+             data.reason is string && data.reason.size() >= 3 && data.reason.size() <= 300 &&
+             data.status in ['OPEN', 'RESOLVED'] &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    // --- Collection Rules ---
+
+    // 1. User Profiles (strict owner isolation)
+    match /users/{userId} {
+      allow get, list: if isSignedIn() && request.auth.uid == userId;
+
+      allow create: if isSignedIn() &&
+                       isValidId(userId) &&
+                       request.auth.uid == userId &&
+                       incoming().userId == request.auth.uid &&
+                       incoming().keys().hasAll(['userId', 'name', 'board', 'goal', 'language', 'themeMode', 'streakDays', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly([
+                         'userId', 'name', 'board', 'goal', 'language', 'themeMode',
+                         'bookmarkedPathIds', 'completedSkillIds', 'preparingExamIds',
+                         'shortlistedCollegeIds', 'checkedDocIds', 'streakDays',
+                         'lastActiveDate', 'createdAt', 'updatedAt'
+                       ]) &&
+                       isValidUserProfile(incoming());
+
+      allow update: if isSignedIn() &&
+                       isValidId(userId) &&
+                       isValidUserProfile(incoming()) &&
+                       request.auth.uid == userId &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly([
+                         'name', 'board', 'goal', 'language', 'themeMode',
+                         'bookmarkedPathIds', 'completedSkillIds', 'preparingExamIds',
+                         'shortlistedCollegeIds', 'checkedDocIds', 'streakDays',
+                         'lastActiveDate', 'updatedAt'
+                       ]);
+
+      allow delete: if isSignedIn() && isValidId(userId) && request.auth.uid == userId;
+
+      // 2. Planner Goals Subcollection (owner isolated via userId path wildcard)
+      match /goals/{goalId} {
+        allow get, list: if isSignedIn() && request.auth.uid == userId;
+
+        allow create: if isSignedIn() &&
+                         isValidId(goalId) &&
+                         request.auth.uid == userId &&
+                         incoming().userId == request.auth.uid &&
+                         incoming().keys().hasAll(['userId', 'title', 'category', 'dueDate', 'completed', 'reminderEnabled', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['userId', 'title', 'category', 'dueDate', 'completed', 'reminderEnabled', 'createdAt', 'updatedAt']) &&
+                         isValidGoal(incoming());
+
+        allow update: if isSignedIn() &&
+                         isValidId(goalId) &&
+                         isValidGoal(incoming()) &&
+                         request.auth.uid == userId &&
+                         incoming().userId == existing().userId &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['title', 'category', 'dueDate', 'completed', 'reminderEnabled', 'updatedAt']);
+
+        allow delete: if isSignedIn() && isValidId(goalId) && request.auth.uid == userId;
+      }
+    }
+
+    // 3. Institutions Catalog (read-only for signed-in users, admin-only writes)
+    match /institutions/{institutionId} {
+      allow get, list: if isSignedIn();
+
+      allow create: if isAdmin() &&
+                       isValidId(institutionId) &&
+                       incoming().keys().hasAll([
+                         'name', 'state', 'district', 'city', 'type', 'level',
+                         'affiliation', 'minFeeInr', 'maxFeeInr', 'rating',
+                         'hostelAvailable', 'medium', 'source', 'lastUpdated', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'name', 'state', 'district', 'city', 'type', 'level',
+                         'affiliation', 'establishedYear', 'minFeeInr', 'maxFeeInr',
+                         'rating', 'nirfRank', 'hostelAvailable', 'medium',
+                         'source', 'lastUpdated', 'website', 'phone', 'updatedAt'
+                       ]) &&
+                       isValidInstitution(incoming());
+
+      allow update: if isAdmin() &&
+                       isValidId(institutionId) &&
+                       isValidInstitution(incoming()) &&
+                       incoming().diff(existing()).affectedKeys().hasOnly([
+                         'name', 'state', 'district', 'city', 'type', 'level',
+                         'affiliation', 'establishedYear', 'minFeeInr', 'maxFeeInr',
+                         'rating', 'nirfRank', 'hostelAvailable', 'medium',
+                         'source', 'lastUpdated', 'website', 'phone', 'updatedAt'
+                       ]);
+
+      allow delete: if isAdmin() && isValidId(institutionId);
+    }
+
+    // 4. Student Reviews (query-aligned reads, owner writes, admin moderation)
+    match /reviews/{reviewId} {
+      allow get, list: if isSignedIn() && (
+        existing().status == 'APPROVED' ||
+        existing().userId == request.auth.uid ||
+        isAdmin()
+      );
+
+      allow create: if isSignedIn() &&
+                       isValidId(reviewId) &&
+                       incoming().userId == request.auth.uid &&
+                       incoming().status == 'APPROVED' &&
+                       incoming().helpfulCount == 0 &&
+                       incoming().keys().hasAll([
+                         'userId', 'authorName', 'institutionId', 'rating',
+                         'course', 'year', 'text', 'helpfulCount', 'status',
+                         'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'userId', 'authorName', 'institutionId', 'rating',
+                         'course', 'year', 'text', 'pros', 'cons',
+                         'helpfulCount', 'status', 'createdAt', 'updatedAt'
+                       ]) &&
+                       isValidReview(incoming());
+
+      allow update: if isSignedIn() &&
+                       isValidId(reviewId) &&
+                       isValidReview(incoming()) &&
+                       incoming().userId == existing().userId &&
+                       incoming().institutionId == existing().institutionId &&
+                       incoming().createdAt == existing().createdAt && (
+                         (
+                           request.auth.uid == existing().userId &&
+                           incoming().status == existing().status &&
+                           incoming().helpfulCount == existing().helpfulCount &&
+                           incoming().diff(existing()).affectedKeys().hasOnly(['rating', 'course', 'year', 'text', 'pros', 'cons', 'updatedAt'])
+                         ) ||
+                         (
+                           isAdmin() &&
+                           incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
+                         )
+                       );
+
+      allow delete: if isSignedIn() && isValidId(reviewId) && (
+        request.auth.uid == existing().userId || isAdmin()
+      );
+    }
+
+    // 5. Review Reports (authenticated users can report existing reviews; admins resolve/delete)
+    match /review_reports/{reportId} {
+      allow get, list: if isAdmin() || (isSignedIn() && existing().reporterId == request.auth.uid);
+
+      allow create: if isSignedIn() &&
+                       isValidId(reportId) &&
+                       incoming().reporterId == request.auth.uid &&
+                       incoming().status == 'OPEN' &&
+                       incoming().keys().hasAll(['reporterId', 'reviewId', 'institutionId', 'reason', 'status', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['reporterId', 'reviewId', 'institutionId', 'reason', 'status', 'createdAt', 'updatedAt']) &&
+                       isValidReviewReport(incoming()) &&
+                       exists(/databases/$(database)/documents/reviews/$(incoming().reviewId));
+
+      allow update: if isAdmin() &&
+                       isValidId(reportId) &&
+                       isValidReviewReport(incoming()) &&
+                       incoming().reporterId == existing().reporterId &&
+                       incoming().reviewId == existing().reviewId &&
+                       incoming().institutionId == existing().institutionId &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']);
+
+      allow delete: if isAdmin() && isValidId(reportId);
+    }
+
+    // 6. Admins Lookup Collection
+    match /admins/{adminId} {
+      allow get: if isSignedIn() && (request.auth.uid == adminId || isAdmin());
+      allow list, write: if false;
+    }
+  }
+}

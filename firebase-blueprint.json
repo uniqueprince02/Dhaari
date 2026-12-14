@@ -1,0 +1,128 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Student onboarding profile, preferences, bookmarks, skills progress, exam tracking, and shortlist.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Firebase Auth UID of the owner." },
+        "name": { "type": "string", "description": "Student display name." },
+        "board": { "type": "string", "enum": ["SSLC", "CBSE"], "description": "10th board." },
+        "goal": { "type": "string", "enum": ["HIGHER_STUDIES", "EARLY_JOB", "NOT_SURE"], "description": "Primary student goal." },
+        "language": { "type": "string", "enum": ["en", "kn"], "description": "Preferred UI language." },
+        "themeMode": { "type": "string", "enum": ["SYSTEM", "LIGHT", "DARK"], "description": "Theme preference." },
+        "bookmarkedPathIds": { "type": "array", "description": "Bookmarked Explore path IDs (max 30)." },
+        "completedSkillIds": { "type": "array", "description": "Completed skill IDs (max 200)." },
+        "preparingExamIds": { "type": "array", "description": "Tracked exam IDs (max 30)." },
+        "shortlistedCollegeIds": { "type": "array", "description": "Shortlisted college IDs (max 10)." },
+        "checkedDocIds": { "type": "array", "description": "Checked document checklist IDs (max 30)." },
+        "streakDays": { "type": "integer", "description": "Planner streak count in days." },
+        "lastActiveDate": { "type": "string", "description": "ISO date of last planner completion." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp via FieldValue.serverTimestamp()." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp via FieldValue.serverTimestamp()." }
+      },
+      "required": ["userId", "name", "board", "goal", "language", "themeMode", "streakDays", "createdAt", "updatedAt"]
+    },
+    "PlannerGoal": {
+      "title": "PlannerGoal",
+      "description": "Student study, exam prep, project, or college application goal.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Firebase Auth UID of the owner." },
+        "title": { "type": "string", "description": "Goal title." },
+        "category": { "type": "string", "enum": ["STUDY", "EXAM_PREP", "PROJECT", "APPLICATION"], "description": "Goal category." },
+        "dueDate": { "type": "string", "description": "Target due date ISO string." },
+        "completed": { "type": "boolean", "description": "Completion flag." },
+        "reminderEnabled": { "type": "boolean", "description": "Whether notification reminder is enabled." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp via FieldValue.serverTimestamp()." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp via FieldValue.serverTimestamp()." }
+      },
+      "required": ["userId", "title", "category", "dueDate", "completed", "reminderEnabled", "createdAt", "updatedAt"]
+    },
+    "InstitutionRecord": {
+      "title": "InstitutionRecord",
+      "description": "Public institution record seeded from official open sources (UDISE+, DTE/KEA, AICTE, NIRF).",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string", "description": "Institution name." },
+        "state": { "type": "string", "description": "State name." },
+        "district": { "type": "string", "description": "District name." },
+        "city": { "type": "string", "description": "City name." },
+        "type": { "type": "string", "enum": ["GOVERNMENT", "AIDED", "PRIVATE", "DEEMED", "AUTONOMOUS"], "description": "Funding/management type." },
+        "level": { "type": "string", "enum": ["SCHOOL", "PUC", "DIPLOMA", "ITI", "UG", "PG"], "description": "Education level." },
+        "affiliation": { "type": "string", "description": "Board or university affiliation." },
+        "establishedYear": { "type": "integer", "description": "Year established." },
+        "minFeeInr": { "type": "integer", "description": "Approximate annual minimum fee in INR." },
+        "maxFeeInr": { "type": "integer", "description": "Approximate annual maximum fee in INR." },
+        "rating": { "type": "number", "description": "Dhaari community rating (0 to 5)." },
+        "nirfRank": { "type": "integer", "description": "NIRF rank if ranked, 0 otherwise." },
+        "hostelAvailable": { "type": "boolean", "description": "Hostel availability." },
+        "medium": { "type": "string", "description": "Instruction medium." },
+        "source": { "type": "string", "description": "Official public data source." },
+        "lastUpdated": { "type": "string", "description": "Last verified date." },
+        "website": { "type": "string", "description": "Official website URL." },
+        "phone": { "type": "string", "description": "Official phone number." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp via FieldValue.serverTimestamp()." }
+      },
+      "required": ["name", "state", "district", "city", "type", "level", "affiliation", "minFeeInr", "maxFeeInr", "rating", "hostelAvailable", "medium", "source", "lastUpdated", "updatedAt"]
+    },
+    "InstitutionReview": {
+      "title": "InstitutionReview",
+      "description": "Student review for an institution.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Reviewer Firebase Auth UID." },
+        "authorName": { "type": "string", "description": "Reviewer display name." },
+        "institutionId": { "type": "string", "description": "Target institution ID." },
+        "rating": { "type": "integer", "description": "1 to 5 star rating." },
+        "course": { "type": "string", "description": "Course or branch." },
+        "year": { "type": "integer", "description": "Admission or passout year." },
+        "text": { "type": "string", "description": "Review body." },
+        "pros": { "type": "string", "description": "Pros summary." },
+        "cons": { "type": "string", "description": "Cons summary." },
+        "helpfulCount": { "type": "integer", "description": "Helpful votes count." },
+        "status": { "type": "string", "enum": ["APPROVED", "REMOVED"], "description": "Moderation status." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp via FieldValue.serverTimestamp()." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp via FieldValue.serverTimestamp()." }
+      },
+      "required": ["userId", "authorName", "institutionId", "rating", "course", "year", "text", "helpfulCount", "status", "createdAt", "updatedAt"]
+    },
+    "ReviewReport": {
+      "title": "ReviewReport",
+      "description": "Moderation report submitted by a signed-in user against a review.",
+      "type": "object",
+      "properties": {
+        "reporterId": { "type": "string", "description": "Reporting user UID." },
+        "reviewId": { "type": "string", "description": "Reported review document ID." },
+        "institutionId": { "type": "string", "description": "Institution ID." },
+        "reason": { "type": "string", "description": "Report reason." },
+        "status": { "type": "string", "enum": ["OPEN", "RESOLVED"], "description": "Moderation report state." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp via FieldValue.serverTimestamp()." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp via FieldValue.serverTimestamp()." }
+      },
+      "required": ["reporterId", "reviewId", "institutionId", "reason", "status", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Student profile and synced learning progress."
+    },
+    "/users/{userId}/goals/{goalId}": {
+      "schema": { "$ref": "#/entities/PlannerGoal" },
+      "description": "Student planner goals scoped by user."
+    },
+    "/institutions/{institutionId}": {
+      "schema": { "$ref": "#/entities/InstitutionRecord" },
+      "description": "Read-only institutions directory managed by admins."
+    },
+    "/reviews/{reviewId}": {
+      "schema": { "$ref": "#/entities/InstitutionReview" },
+      "description": "Student reviews on institutions."
+    },
+    "/review_reports/{reportId}": {
+      "schema": { "$ref": "#/entities/ReviewReport" },
+      "description": "Abuse/fake review reports moderated by admins."
+    }
+  }
+}

@@ -1,0 +1,6 @@
+{
+  "name": "Dhaari",
+  "description": "Dhaari (ದಾರಿ) — Your path after 10th: student roadmap, skills, exams, and institution guide for India starting with Karnataka.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
