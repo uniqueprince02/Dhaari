@@ -95,12 +95,15 @@ fun DiscoverScreen(
     institutions: List<Institution>,
     filterState: DiscoverFilterState,
     shortlistedIds: Set<String>,
-    userLatLng: Pair<Double, Double>?,
+    userLatLng: Pair<Double, Double>,
+    locationLabel: String,
+    studentCity: String,
     isSignedIn: Boolean,
     reviews: List<ReviewDoc>,
     aiState: AiStreamState,
     onUpdateFilter: ((DiscoverFilterState) -> DiscoverFilterState) -> Unit,
-    onSetUserLocation: (Pair<Double, Double>) -> Unit,
+    onSetUserLocation: (Pair<Double, Double>, String, Boolean) -> Unit,
+    onSelectCityAnchor: (String) -> Unit,
     onToggleShortlist: (String) -> Unit,
     onOpenInstitutionReviews: (String) -> Unit,
     onSubmitReview: (instId: String, rating: Int, course: String, year: Int, text: String, pros: String, cons: String) -> Unit,
@@ -118,14 +121,23 @@ fun DiscoverScreen(
     var showCompare by remember { mutableStateOf(false) }
     var showMapView by remember { mutableStateOf(false) }
     var showFiltersSheet by remember { mutableStateOf(false) }
+    var showLocationSheet by remember { mutableStateOf(false) }
     var showAiSheet by remember { mutableStateOf(false) }
-    var pageSize by remember { mutableIntStateOf(6) }
+    var pageSize by remember { mutableIntStateOf(10) }
 
     var rawSearch by remember(filterState.query) { mutableStateOf(filterState.query) }
     LaunchedEffect(rawSearch) {
         delay(250)
         if (rawSearch != filterState.query) {
             onUpdateFilter { it.copy(query = rawSearch) }
+        }
+    }
+
+    LaunchedEffect(Unit) {
+        if (LocationHelper.hasLocationPermission(context)) {
+            LocationHelper.getLastKnownLatLng(context)?.let { latLng ->
+                onSetUserLocation(latLng, "Live GPS", false)
+            }
         }
     }
 
@@ -136,13 +148,19 @@ fun DiscoverScreen(
             perms[Manifest.permission.ACCESS_COARSE_LOCATION] == true
         if (granted) {
             scope.launch {
-                val latLng = LocationHelper.getLastKnownLatLng(context) ?: (12.9716 to 77.5946)
-                onSetUserLocation(latLng)
-                onShowMessage("Sorted by distance from your location")
+                val latLng = LocationHelper.getLastKnownLatLng(context)
+                if (latLng != null) {
+                    onSetUserLocation(latLng, "Live GPS", true)
+                    onShowMessage("Sorted by distance from your GPS location")
+                } else {
+                    val fallbackCity = studentCity.ifBlank { "Bengaluru" }
+                    onSelectCityAnchor(fallbackCity)
+                }
             }
         } else {
-            onSetUserLocation(12.9716 to 77.5946)
-            onShowMessage("Location denied — using Bengaluru center for distance sort")
+            val fallbackCity = studentCity.ifBlank { "Bengaluru" }
+            onSelectCityAnchor(fallbackCity)
+            onShowMessage("Location denied — showing nearby results from $fallbackCity")
         }
     }
 
@@ -218,10 +236,12 @@ fun DiscoverScreen(
                 val matchesHostel = !filterState.hostelOnly || inst.hostelAvailable
                 val matchesMedium = filterState.medium == "All" ||
                     inst.medium.contains(filterState.medium, ignoreCase = true)
+                val distKm = LocationHelper.haversineKm(userLatLng.first, userLatLng.second, inst.latitude, inst.longitude)
+                val matchesDistance = filterState.maxDistanceKm == null || distKm <= filterState.maxDistanceKm
 
                 matchesQ && matchesState && matchesDistrict && matchesCity && matchesType &&
                     matchesLevel && matchesBoard && matchesStream && matchesFee &&
-                    matchesRating && matchesNirf && matchesHostel && matchesMedium
+                    matchesRating && matchesNirf && matchesHostel && matchesMedium && matchesDistance
             }
 
             when (filterState.sortBy) {
@@ -229,7 +249,7 @@ fun DiscoverScreen(
                 DiscoverSortOption.FEES_LOW -> list.sortedBy { it.minFeeInr }
                 DiscoverSortOption.NIRF_RANK -> list.sortedBy { if (it.nirfRank > 0) it.nirfRank else 9999 }
                 DiscoverSortOption.DISTANCE -> {
-                    val (uLat, uLng) = userLatLng ?: (12.9716 to 77.5946)
+                    val (uLat, uLng) = userLatLng
                     list.sortedBy { LocationHelper.haversineKm(uLat, uLng, it.latitude, it.longitude) }
                 }
             }
@@ -310,12 +330,24 @@ fun DiscoverScreen(
                 FilterChip(
                     selected = filterState.sortBy == DiscoverSortOption.DISTANCE,
                     onClick = {
-                        locationLauncher.launch(
-                            arrayOf(
-                                Manifest.permission.ACCESS_FINE_LOCATION,
-                                Manifest.permission.ACCESS_COARSE_LOCATION
+                        if (LocationHelper.hasLocationPermission(context)) {
+                            scope.launch {
+                                val latLng = LocationHelper.getLastKnownLatLng(context)
+                                if (latLng != null) {
+                                    onSetUserLocation(latLng, "Live GPS", true)
+                                    onShowMessage("Sorted by distance from your GPS location")
+                                } else {
+                                    onSelectCityAnchor(studentCity.ifBlank { "Bengaluru" })
+                                }
+                            }
+                        } else {
+                            locationLauncher.launch(
+                                arrayOf(
+                                    Manifest.permission.ACCESS_FINE_LOCATION,
+                                    Manifest.permission.ACCESS_COARSE_LOCATION
+                                )
                             )
-                        )
+                        }
                     },
                     label = { Text(strings.nearMe) },
                     leadingIcon = { Icon(Icons.Default.MyLocation, contentDescription = null, modifier = Modifier.size(18.dp)) },
@@ -370,6 +402,45 @@ fun DiscoverScreen(
                             onUpdateFilter { it.copy(level = if (it.level == lvl) null else lvl) }
                         },
                         label = { Text(lvl.label) }
+                    )
+                }
+            }
+
+            // Nearby location anchor + radius chips
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState())
+                    .padding(top = 6.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                AssistChip(
+                    onClick = { showLocationSheet = true },
+                    leadingIcon = {
+                        Icon(
+                            Icons.Default.LocationOn,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp),
+                            tint = MaterialTheme.colorScheme.primary
+                        )
+                    },
+                    label = { Text(locationLabel) },
+                    modifier = Modifier.testTag("discover_location_anchor_chip")
+                )
+                listOf(null to "Any km", 15 to "≤15 km", 50 to "≤50 km", 150 to "≤150 km").forEach { (rad, label) ->
+                    FilterChip(
+                        selected = filterState.maxDistanceKm == rad,
+                        onClick = {
+                            onUpdateFilter {
+                                it.copy(
+                                    maxDistanceKm = rad,
+                                    sortBy = if (rad != null) DiscoverSortOption.DISTANCE else it.sortBy
+                                )
+                            }
+                        },
+                        label = { Text(label) },
+                        modifier = Modifier.testTag("discover_radius_${rad ?: "any"}")
                     )
                 }
             }
@@ -431,9 +502,7 @@ fun DiscoverScreen(
                     }
                 } else {
                     items(paged, key = { it.id }) { inst ->
-                        val distKm = userLatLng?.let { (uLat, uLng) ->
-                            LocationHelper.haversineKm(uLat, uLng, inst.latitude, inst.longitude)
-                        }
+                        val distKm = LocationHelper.haversineKm(userLatLng.first, userLatLng.second, inst.latitude, inst.longitude)
                         InstitutionCard(
                             institution = inst,
                             distanceKm = distKm,
@@ -446,7 +515,7 @@ fun DiscoverScreen(
                     if (paged.size < filtered.size) {
                         item {
                             OutlinedButton(
-                                onClick = { pageSize += 6 },
+                                onClick = { pageSize += 10 },
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .testTag("discover_load_more")
@@ -458,6 +527,65 @@ fun DiscoverScreen(
                 }
 
                 item { FooterDisclaimerCard(strings.footerDisclaimer) }
+            }
+        }
+    }
+
+    if (showLocationSheet) {
+        ModalBottomSheet(onDismissRequest = { showLocationSheet = false }) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 20.dp, vertical = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Text("Choose Location for Nearby Results", style = MaterialTheme.typography.titleLarge)
+                Text(
+                    "Active: $locationLabel. Pick live GPS or any city to find schools & colleges nearby.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Button(
+                    onClick = {
+                        showLocationSheet = false
+                        locationLauncher.launch(
+                            arrayOf(
+                                Manifest.permission.ACCESS_FINE_LOCATION,
+                                Manifest.permission.ACCESS_COARSE_LOCATION
+                            )
+                        )
+                    },
+                    modifier = Modifier.fillMaxWidth().testTag("location_sheet_use_gps")
+                ) {
+                    Icon(Icons.Default.MyLocation, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text("Use My Live GPS Location")
+                }
+
+                Text("Quick City / District Centers", style = MaterialTheme.typography.titleSmall)
+                val quickCities = listOf(
+                    "Bengaluru", "Mysuru", "Mangaluru", "Hubballi",
+                    "Belagavi", "Kalaburagi", "Tumakuru", "Manipal",
+                    "Shivamogga", "Davangere", "Ballari", "Madikeri",
+                    "Sirsi", "Hassan", "Mumbai", "New Delhi"
+                )
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    quickCities.forEach { city ->
+                        FilterChip(
+                            selected = locationLabel == "Near $city",
+                            onClick = {
+                                onSelectCityAnchor(city)
+                                showLocationSheet = false
+                            },
+                            label = { Text(city) }
+                        )
+                    }
+                }
+                Spacer(Modifier.height(16.dp))
             }
         }
     }
@@ -768,6 +896,24 @@ private fun DiscoverFiltersSheetContent(
                     selected = filterState.sortBy == opt,
                     onClick = { onUpdateFilter { it.copy(sortBy = opt) } },
                     label = { Text(opt.label) }
+                )
+            }
+        }
+
+        Text("Distance Radius", style = MaterialTheme.typography.titleSmall)
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            listOf(null to "Any Distance", 15 to "Within 15 km", 50 to "Within 50 km", 150 to "Within 150 km", 300 to "Within 300 km").forEach { (rad, label) ->
+                FilterChip(
+                    selected = filterState.maxDistanceKm == rad,
+                    onClick = {
+                        onUpdateFilter {
+                            it.copy(
+                                maxDistanceKm = rad,
+                                sortBy = if (rad != null) DiscoverSortOption.DISTANCE else it.sortBy
+                            )
+                        }
+                    },
+                    label = { Text(label) }
                 )
             }
         }

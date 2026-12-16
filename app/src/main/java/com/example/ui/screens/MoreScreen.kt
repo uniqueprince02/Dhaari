@@ -20,14 +20,16 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.AdminPanelSettings
 import androidx.compose.material.icons.filled.CheckBox
 import androidx.compose.material.icons.filled.CheckBoxOutlineBlank
 import androidx.compose.material.icons.filled.DeleteForever
 import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.EmojiEvents
-import androidx.compose.material.icons.filled.OpenInNew
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Upload
 import androidx.compose.material3.AlertDialog
@@ -42,9 +44,10 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.ScrollableTabRow
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Tab
-import androidx.compose.material3.TabRow
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -70,7 +73,6 @@ import com.example.data.LocalGoalItem
 import com.example.data.LocalStudentState
 import com.example.data.ReviewDoc
 import com.example.data.ReviewReportDoc
-import com.example.data.RouteType
 import com.example.firebase.GoogleSignInButton
 import com.example.firebase.signOutGoogle
 import com.example.ui.components.FooterDisclaimerCard
@@ -80,6 +82,8 @@ import kotlinx.coroutines.launch
 @Composable
 fun MoreScreen(
     strings: DhaariStrings,
+    selectedSubTab: Int,
+    onSelectSubTab: (Int) -> Unit,
     studentState: LocalStudentState,
     goals: List<LocalGoalItem>,
     institutions: List<Institution>,
@@ -88,7 +92,12 @@ fun MoreScreen(
     isAdmin: Boolean,
     adminReviews: List<ReviewDoc>,
     adminReports: List<ReviewReportDoc>,
+    onSaveGoal: (id: String?, title: String, category: String, dueDate: String, reminder: Boolean) -> Unit,
+    onToggleGoal: (LocalGoalItem) -> Unit,
+    onDeleteGoal: (String) -> Unit,
+    onToggleExamPreparing: (String) -> Unit,
     onToggleDocChecked: (String) -> Unit,
+    onSaveProfile: (LocalStudentState) -> Unit,
     onSetLanguage: (String) -> Unit,
     onSetThemeMode: (String) -> Unit,
     onExportJson: suspend () -> String,
@@ -100,23 +109,27 @@ fun MoreScreen(
     onShowMessage: (String) -> Unit,
     onJumpToExplore: () -> Unit
 ) {
-    val tabs = remember(isAdmin) {
+    val tabs = remember(isAdmin, strings) {
         buildList {
+            add(strings.tabPlanner)
+            add(strings.tabExams)
             add(strings.resourcesTab)
             add(strings.progressTab)
             add(strings.settingsTab)
             if (isAdmin) add(strings.adminTab)
         }
     }
-    var selectedTab by remember { mutableIntStateOf(0) }
-    val safeTab = selectedTab.coerceIn(0, tabs.lastIndex)
+    val safeTab = selectedSubTab.coerceIn(0, tabs.lastIndex)
 
     Column(modifier = Modifier.fillMaxSize()) {
-        TabRow(selectedTabIndex = safeTab) {
+        ScrollableTabRow(
+            selectedTabIndex = safeTab,
+            edgePadding = 12.dp
+        ) {
             tabs.forEachIndexed { idx, title ->
                 Tab(
                     selected = safeTab == idx,
-                    onClick = { selectedTab = idx },
+                    onClick = { onSelectSubTab(idx) },
                     text = { Text(title, maxLines = 1) },
                     modifier = Modifier.testTag("more_tab_$idx")
                 )
@@ -124,30 +137,48 @@ fun MoreScreen(
         }
 
         when (safeTab) {
-            0 -> ResourcesSubTab(
+            0 -> PlannerScreen(
+                strings = strings,
+                goals = goals,
+                streakDays = studentState.streakDays,
+                onSaveGoal = onSaveGoal,
+                onToggleGoal = onToggleGoal,
+                onDeleteGoal = onDeleteGoal
+            )
+            1 -> ExamsScreen(
+                strings = strings,
+                preparingExamIds = studentState.preparingExamIds,
+                onTogglePreparing = onToggleExamPreparing
+            )
+            2 -> ResourcesSubTab(
                 strings = strings,
                 checkedDocIds = studentState.checkedDocIds,
                 onToggleDoc = onToggleDocChecked,
                 onJumpToExplore = onJumpToExplore
             )
-            1 -> ProgressSubTab(
+            3 -> ProgressSubTab(
                 strings = strings,
                 studentState = studentState,
                 goals = goals
             )
-            2 -> SettingsSubTab(
+            4 -> SettingsSubTab(
                 strings = strings,
                 studentState = studentState,
                 isSignedIn = isSignedIn,
                 userEmail = userEmail,
+                isAdmin = isAdmin,
+                onSaveProfile = onSaveProfile,
                 onSetLanguage = onSetLanguage,
                 onSetThemeMode = onSetThemeMode,
                 onExportJson = onExportJson,
                 onImportJson = onImportJson,
                 onResetData = onResetData,
+                onOpenAdminTab = {
+                    if (tabs.size > 5) onSelectSubTab(5)
+                },
                 onShowMessage = onShowMessage
             )
-            3 -> AdminSubTab(
+            5 -> AdminSubTab(
                 strings = strings,
                 institutions = institutions,
                 reviews = adminReviews,
@@ -295,7 +326,7 @@ private fun ResourcesSubTab(
                                 TextButton(onClick = { openExternalUrl(context, sch.officialUrl) }) {
                                     Text("Official Portal")
                                     Spacer(Modifier.width(4.dp))
-                                    Icon(Icons.Default.OpenInNew, contentDescription = null, modifier = Modifier.size(14.dp))
+                                    Icon(Icons.AutoMirrored.Filled.OpenInNew, contentDescription = null, modifier = Modifier.size(14.dp))
                                 }
                             }
                         }
@@ -321,7 +352,7 @@ private fun ResourcesSubTab(
                                 Text(lp.name, style = MaterialTheme.typography.titleSmall)
                                 Text(lp.focus, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             }
-                            Icon(Icons.Default.OpenInNew, contentDescription = "Open ${lp.name}", modifier = Modifier.size(18.dp))
+                            Icon(Icons.AutoMirrored.Filled.OpenInNew, contentDescription = "Open ${lp.name}", modifier = Modifier.size(18.dp))
                         }
                     }
                 }
@@ -365,7 +396,7 @@ private fun ResourcesSubTab(
         item {
             Card(shape = RoundedCornerShape(18.dp)) {
                 Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text("Career Explorer", style = MaterialTheme.typography.titleMedium)
+                    Text("Quick Career Reference", style = MaterialTheme.typography.titleMedium)
                     OutlinedTextField(
                         value = careerQuery,
                         onValueChange = { careerQuery = it },
@@ -474,7 +505,7 @@ private fun ProgressSubTab(
                     Text("Paths Started", style = MaterialTheme.typography.titleMedium)
                     if (startedPaths.isEmpty()) {
                         Text(
-                            "Bookmark a path or tick a skill in Explore to track your progress here.",
+                            "Bookmark a path or tick a skill in Explore or Careers to track your progress here.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -526,17 +557,23 @@ private fun SettingsSubTab(
     studentState: LocalStudentState,
     isSignedIn: Boolean,
     userEmail: String?,
+    isAdmin: Boolean,
+    onSaveProfile: (LocalStudentState) -> Unit,
     onSetLanguage: (String) -> Unit,
     onSetThemeMode: (String) -> Unit,
     onExportJson: suspend () -> String,
     onImportJson: (String) -> Unit,
     onResetData: () -> Unit,
+    onOpenAdminTab: () -> Unit,
     onShowMessage: (String) -> Unit
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val credentialManager = remember(context) { CredentialManager.create(context) }
     var showResetConfirm by remember { mutableStateOf(false) }
+    var showEditProfile by remember { mutableStateOf(false) }
+    var showHiddenAdminDialog by remember { mutableStateOf(false) }
+    var versionTapCount by remember { mutableIntStateOf(0) }
 
     val exportLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.CreateDocument("application/json")
@@ -567,28 +604,43 @@ private fun SettingsSubTab(
     ) {
         item {
             Card(shape = RoundedCornerShape(18.dp)) {
-                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text("Account & Cloud Sync", style = MaterialTheme.typography.titleMedium)
-                    if (isSignedIn) {
-                        Text("Signed in as ${userEmail ?: "Google User"}", style = MaterialTheme.typography.bodyMedium)
-                        OutlinedButton(
-                            onClick = {
-                                signOutGoogle(credentialManager, scope) {
-                                    onShowMessage("Signed out. Switched to Guest Mode.")
-                                }
-                            },
-                            modifier = Modifier.testTag("sign_out_button")
-                        ) {
-                            Text("Sign Out")
+                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text("My Student Profile (On-Device)", style = MaterialTheme.typography.titleMedium)
+                        OutlinedButton(onClick = { showEditProfile = true }) {
+                            Icon(Icons.Default.Edit, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("Edit")
                         }
-                    } else {
-                        Text("Guest Mode active. Sign in with Google to sync progress and write college reviews.", style = MaterialTheme.typography.bodySmall)
-                        GoogleSignInButton(
-                            label = strings.signInGoogleSync,
-                            onAuthSuccess = { onShowMessage("Signed in & synced!") },
-                            onAuthError = onShowMessage
-                        )
                     }
+                    Text(
+                        "${studentState.name.ifBlank { "Student" }} • ${studentState.currentStage}" +
+                            (studentState.computedAgeYears?.let { " • $it yrs" } ?: ""),
+                        style = MaterialTheme.typography.bodyMedium
+                    )
+                    Text(
+                        "${studentState.boardOrUniversity} • ${studentState.courseOrStream.ifBlank { "No stream selected" }} • ${studentState.city}, ${studentState.state}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    if (studentState.institutionName.isNotBlank()) {
+                        Text("Institution: ${studentState.institutionName}", style = MaterialTheme.typography.bodySmall)
+                    }
+                    if (studentState.passionChoices.isNotEmpty()) {
+                        val passionLabels = PASSION_CHOICE_OPTIONS
+                            .filter { it.first in studentState.passionChoices }
+                            .joinToString(", ") { it.second }
+                        Text("Passions: $passionLabels", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
+                    }
+                    Text(
+                        "DPDP Privacy: Stored only on this device. No Aadhaar, phone, or email collected.",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.primary
+                    )
                 }
             }
         }
@@ -627,7 +679,7 @@ private fun SettingsSubTab(
         item {
             Card(shape = RoundedCornerShape(18.dp)) {
                 Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text("Backup & Reset", style = MaterialTheme.typography.titleMedium)
+                    Text("Backup & DPDP Data Deletion", style = MaterialTheme.typography.titleMedium)
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         OutlinedButton(
                             onClick = { exportLauncher.launch("dhaari_backup.json") },
@@ -653,31 +705,235 @@ private fun SettingsSubTab(
                     ) {
                         Icon(Icons.Default.DeleteForever, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(6.dp))
-                        Text("Reset Local Data")
+                        Text("Delete All My Data")
                     }
                 }
             }
         }
 
+        item {
+            Text(
+                text = "Dhaari v1.0.0 • On-Device Student Roadmap (DPDP Compliant)",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable {
+                        versionTapCount += 1
+                        if (versionTapCount >= 5) {
+                            versionTapCount = 0
+                            showHiddenAdminDialog = true
+                        }
+                    }
+                    .padding(vertical = 8.dp)
+            )
+        }
+
         item { FooterDisclaimerCard(strings.footerDisclaimer) }
+    }
+
+    if (showEditProfile) {
+        EditProfileDialog(
+            initial = studentState,
+            onDismiss = { showEditProfile = false },
+            onSave = { updated ->
+                onSaveProfile(updated)
+                showEditProfile = false
+            }
+        )
     }
 
     if (showResetConfirm) {
         AlertDialog(
             onDismissRequest = { showResetConfirm = false },
-            title = { Text("Reset Dhaari Data?") },
-            text = { Text("This clears local goals, skills checklist, bookmarks, and onboarding profile on this device.") },
+            title = { Text("Delete All Local Data?") },
+            text = { Text("This permanently deletes your profile, target job, goals, skills checklist, and bookmarks from this device.") },
             confirmButton = {
                 Button(onClick = {
                     onResetData()
                     showResetConfirm = false
-                }) { Text("Reset") }
+                }) { Text("Delete All") }
             },
             dismissButton = {
                 TextButton(onClick = { showResetConfirm = false }) { Text("Cancel") }
             }
         )
     }
+
+    if (showHiddenAdminDialog) {
+        AlertDialog(
+            onDismissRequest = { showHiddenAdminDialog = false },
+            title = { Text("Admin Access") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (isSignedIn) {
+                        Text("Signed in as ${userEmail ?: "Authorized User"}.")
+                        if (isAdmin) {
+                            Text("Admin role verified.", color = MaterialTheme.colorScheme.primary)
+                        } else {
+                            Text("This account does not have Admin permissions.", color = MaterialTheme.colorScheme.error)
+                        }
+                    } else {
+                        Text("Sign in with an authorized Admin Google account to manage institutions & moderate reviews.")
+                        GoogleSignInButton(
+                            label = "Admin Sign In with Google",
+                            onAuthSuccess = {
+                                onShowMessage("Signed in!")
+                                showHiddenAdminDialog = false
+                            },
+                            onAuthError = onShowMessage
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                if (isAdmin) {
+                    Button(onClick = {
+                        showHiddenAdminDialog = false
+                        onOpenAdminTab()
+                    }) { Text("Open Admin Tab") }
+                } else if (isSignedIn) {
+                    OutlinedButton(onClick = {
+                        signOutGoogle(credentialManager, scope) {
+                            onShowMessage("Signed out.")
+                            showHiddenAdminDialog = false
+                        }
+                    }) { Text("Sign Out") }
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showHiddenAdminDialog = false }) { Text("Close") }
+            }
+        )
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun EditProfileDialog(
+    initial: LocalStudentState,
+    onDismiss: () -> Unit,
+    onSave: (LocalStudentState) -> Unit
+) {
+    var name by remember { mutableStateOf(initial.name) }
+    var dob by remember { mutableStateOf(initial.dob) }
+    var city by remember { mutableStateOf(initial.city) }
+    var state by remember { mutableStateOf(initial.state) }
+    var stage by remember { mutableStateOf(initial.currentStage) }
+    var boardUni by remember { mutableStateOf(initial.boardOrUniversity) }
+    var course by remember { mutableStateOf(initial.courseOrStream) }
+    var instName by remember { mutableStateOf(initial.institutionName) }
+    var passingYear by remember { mutableStateOf(initial.passingYear) }
+    var marks by remember { mutableStateOf(initial.marksOrCgpa) }
+    var passionChoices by remember { mutableStateOf(initial.passionChoices) }
+    var interests by remember { mutableStateOf(initial.interests) }
+    var careerGoal by remember { mutableStateOf(initial.careerGoal) }
+    var salaryExp by remember { mutableStateOf(initial.salaryExpectation) }
+    var relocate by remember { mutableStateOf(initial.willingToRelocate) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Edit Student Profile") },
+        text = {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("Full name") }, singleLine = true)
+                OutlinedTextField(value = dob, onValueChange = { dob = it }, label = { Text("DOB (YYYY-MM-DD)") }, singleLine = true)
+                OutlinedTextField(value = city, onValueChange = { city = it }, label = { Text("City") }, singleLine = true)
+                OutlinedTextField(value = state, onValueChange = { state = it }, label = { Text("State") }, singleLine = true)
+
+                Text("Stage", style = MaterialTheme.typography.labelMedium)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    STAGE_OPTIONS.forEach { st ->
+                        FilterChip(selected = stage == st, onClick = { stage = st }, label = { Text(st) })
+                    }
+                }
+
+                Text("Board / University", style = MaterialTheme.typography.labelMedium)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    BOARD_UNI_OPTIONS.forEach { b ->
+                        FilterChip(selected = boardUni == b, onClick = { boardUni = b }, label = { Text(b) })
+                    }
+                }
+
+                OutlinedTextField(value = course, onValueChange = { course = it }, label = { Text("Course / Stream / Branch") }, singleLine = true)
+                OutlinedTextField(value = instName, onValueChange = { instName = it }, label = { Text("School / College") }, singleLine = true)
+                OutlinedTextField(value = passingYear, onValueChange = { passingYear = it }, label = { Text("Passing Year") }, singleLine = true)
+                OutlinedTextField(value = marks, onValueChange = { marks = it }, label = { Text("Marks % / CGPA") }, singleLine = true)
+
+                Text("Dream / Passion Choices", style = MaterialTheme.typography.labelMedium)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    PASSION_CHOICE_OPTIONS.forEach { (id, label) ->
+                        val sel = id in passionChoices
+                        FilterChip(
+                            selected = sel,
+                            onClick = { passionChoices = if (sel) passionChoices - id else passionChoices + id },
+                            label = { Text(label) }
+                        )
+                    }
+                }
+
+                Text("Interests", style = MaterialTheme.typography.labelMedium)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    INTEREST_OPTIONS.forEach { (id, label) ->
+                        val sel = id in interests
+                        FilterChip(
+                            selected = sel,
+                            onClick = { interests = if (sel) interests - id else interests + id },
+                            label = { Text(label) }
+                        )
+                    }
+                }
+
+                Text("Career Goal", style = MaterialTheme.typography.labelMedium)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    CAREER_GOAL_OPTIONS.forEach { (id, label) ->
+                        FilterChip(selected = careerGoal == id, onClick = { careerGoal = id }, label = { Text(label) })
+                    }
+                }
+
+                OutlinedTextField(value = salaryExp, onValueChange = { salaryExp = it }, label = { Text("Salary expectation (optional)") }, singleLine = true)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("Willing to relocate", style = MaterialTheme.typography.bodySmall)
+                    Switch(checked = relocate, onCheckedChange = { relocate = it })
+                }
+            }
+        },
+        confirmButton = {
+            Button(onClick = {
+                onSave(
+                    initial.copy(
+                        onboardingCompleted = true,
+                        name = name.ifBlank { "Student" },
+                        dob = dob,
+                        city = city,
+                        state = state,
+                        currentStage = stage,
+                        boardOrUniversity = boardUni,
+                        courseOrStream = course,
+                        institutionName = instName,
+                        passingYear = passingYear,
+                        marksOrCgpa = marks,
+                        interests = interests,
+                        passionChoices = passionChoices,
+                        careerGoal = careerGoal,
+                        salaryExpectation = salaryExp,
+                        willingToRelocate = relocate,
+                        privacyConsentAccepted = true
+                    )
+                )
+            }) { Text("Save") }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Cancel") }
+        }
+    )
 }
 
 @Composable

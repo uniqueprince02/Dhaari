@@ -5,17 +5,23 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.data.AiHelperRepository
 import com.example.data.AiStreamState
+import com.example.data.CareerJobProfile
+import com.example.data.CareersData
 import com.example.data.DhaariRepository
+import com.example.data.PassionBlueprint
 import com.example.data.Institution
 import com.example.data.InstitutionData
 import com.example.data.InstitutionFirestoreDoc
 import com.example.data.InstitutionLevel
 import com.example.data.InstitutionType
+import com.example.data.JobPortalFetcher
+import com.example.data.LiveJobAlert
 import com.example.data.LocalCacheStore
 import com.example.data.LocalGoalItem
 import com.example.data.LocalStudentState
 import com.example.data.ReviewDoc
 import com.example.data.ReviewReportDoc
+import com.example.util.LocationHelper
 import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
@@ -55,6 +61,7 @@ data class DiscoverFilterState(
     val nirfOnly: Boolean = false,
     val hostelOnly: Boolean = false,
     val medium: String = "All",
+    val maxDistanceKm: Int? = null,
     val sortBy: DiscoverSortOption = DiscoverSortOption.RATING
 )
 
@@ -91,11 +98,39 @@ class DhaariViewModel(
     private val _userLatLng = MutableStateFlow<Pair<Double, Double>?>(null)
     val userLatLng: StateFlow<Pair<Double, Double>?> = _userLatLng.asStateFlow()
 
+    private val _locationLabel = MutableStateFlow<String?>(null)
+
     private val _isSyncing = MutableStateFlow(false)
     val isSyncing: StateFlow<Boolean> = _isSyncing.asStateFlow()
 
+    private val _liveJobAlerts = MutableStateFlow<List<LiveJobAlert>>(emptyList())
+    val liveJobAlerts: StateFlow<List<LiveJobAlert>> = _liveJobAlerts.asStateFlow()
+
+    private val _alertsLoading = MutableStateFlow(false)
+    val alertsLoading: StateFlow<Boolean> = _alertsLoading.asStateFlow()
+
+    private val _alertsLastSynced = MutableStateFlow("")
+    val alertsLastSynced: StateFlow<String> = _alertsLastSynced.asStateFlow()
+
+    private val _alertsError = MutableStateFlow<String?>(null)
+    val alertsError: StateFlow<String?> = _alertsError.asStateFlow()
+
     val studentState: StateFlow<LocalStudentState> = localCache.stateFlow
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), LocalStudentState())
+
+    val effectiveLatLng: StateFlow<Pair<Double, Double>> = combine(
+        _userLatLng,
+        studentState
+    ) { gps, student ->
+        gps ?: LocationHelper.coordinatesForCity(student.city)
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), 12.9716 to 77.5946)
+
+    val effectiveLocationLabel: StateFlow<String> = combine(
+        _locationLabel,
+        studentState
+    ) { label, student ->
+        label ?: "Near ${student.city.ifBlank { "Bengaluru" }}"
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), "Near Bengaluru")
 
     val goals: StateFlow<List<LocalGoalItem>> = combine(
         localCache.stateFlow,
@@ -127,8 +162,16 @@ class DhaariViewModel(
 
     private var reviewJob: Job? = null
     private var aiJob: Job? = null
+    private var lastReviewSubmitAtMs: Long = 0L
 
     init {
+        viewModelScope.launch {
+            val (cached, syncedAt) = localCache.cachedJobAlertsFlow.first()
+            if (cached.isNotEmpty()) {
+                _liveJobAlerts.value = cached
+                _alertsLastSynced.value = syncedAt
+            }
+        }
         if (!currentUserId.isNullOrBlank()) {
             startAuthenticatedSync(currentUserId)
         }
@@ -229,6 +272,26 @@ class DhaariViewModel(
         _statusMessage.value = msg
     }
 
+    fun saveFullProfile(profile: LocalStudentState) {
+        viewModelScope.launch {
+            localCache.saveFullProfile(profile)
+            if (!currentUserId.isNullOrBlank()) {
+                repository.updateUserFields(
+                    mapOf(
+                        "name" to profile.name.trim().ifBlank { "Student" }.take(80),
+                        "board" to if (profile.boardOrUniversity.equals("CBSE", ignoreCase = true)) "CBSE" else "SSLC",
+                        "goal" to when (profile.careerGoal) {
+                            "GOVERNMENT_JOB", "PRIVATE_JOB" -> "EARLY_JOB"
+                            "HIGHER_STUDIES" -> "HIGHER_STUDIES"
+                            else -> "NOT_SURE"
+                        }
+                    )
+                )
+            }
+            _statusMessage.value = "Profile saved on this device"
+        }
+    }
+
     fun saveOnboarding(name: String, board: String, goal: String) {
         viewModelScope.launch {
             localCache.saveOnboarding(name, board, goal)
@@ -241,6 +304,140 @@ class DhaariViewModel(
                     )
                 )
             }
+        }
+    }
+
+    fun setTargetJob(jobId: String) {
+        viewModelScope.launch {
+            localCache.setTargetJob(jobId)
+            val job = CareersData.jobById(jobId)
+            _statusMessage.value = if (job != null) {
+                "Target job set: ${job.role}"
+            } else {
+                "Target job cleared"
+            }
+        }
+    }
+
+    fun togglePassionChoice(passionId: String) {
+        viewModelScope.launch {
+            val updated = localCache.togglePassion(passionId)
+            val passion = CareersData.passionById(passionId)
+            if (passion != null) {
+                _statusMessage.value = if (passionId in updated) {
+                    "Added passion: ${passion.title}"
+                } else {
+                    "Removed passion: ${passion.title}"
+                }
+            }
+        }
+    }
+
+    fun syncPassionRoadmap(passion: PassionBlueprint) {
+        viewModelScope.launch {
+            val currentPassions = studentState.value.passionChoices + passion.id
+            localCache.setPassionChoices(currentPassions)
+            passion.jobIds.firstOrNull()?.let { firstJobId ->
+                localCache.setTargetJob(firstJobId)
+            }
+            if (passion.examIds.isNotEmpty()) {
+                val updatedExams = localCache.addExams(passion.examIds)
+                if (!currentUserId.isNullOrBlank()) {
+                    repository.updateUserFields(mapOf("preparingExamIds" to updatedExams.toList()))
+                }
+            }
+            val currentGoals = goals.value.toMutableList()
+            val completedSkills = studentState.value.completedSkillIds
+            val missingSkills = passion.skillsNeeded
+                .filter { it !in completedSkills }
+                .mapNotNull { CareersData.skillById(it) }
+
+            val today = todayIso()
+            var addedCount = 0
+            missingSkills.forEach { skill ->
+                val title = "Passion skill (${passion.title}): ${skill.name}".take(160)
+                if (currentGoals.none { it.title.equals(title, ignoreCase = true) }) {
+                    val item = LocalGoalItem(
+                        id = "goal_passion_${passion.id}_${skill.id}",
+                        title = title,
+                        category = "SKILL",
+                        dueDate = today,
+                        completed = false,
+                        reminderEnabled = false
+                    )
+                    currentGoals.add(0, item)
+                    if (!currentUserId.isNullOrBlank()) repository.upsertGoal(item)
+                    addedCount++
+                }
+            }
+            val eduTitle = "Education path (${passion.title}): ${passion.streamGuidance}".take(160)
+            if (currentGoals.none { it.title.equals(eduTitle, ignoreCase = true) }) {
+                val item = LocalGoalItem(
+                    id = "goal_passion_edu_${passion.id}",
+                    title = eduTitle,
+                    category = "STUDY",
+                    dueDate = today,
+                    completed = false,
+                    reminderEnabled = false
+                )
+                currentGoals.add(0, item)
+                if (!currentUserId.isNullOrBlank()) repository.upsertGoal(item)
+                addedCount++
+            }
+            localCache.saveGoals(currentGoals)
+            _statusMessage.value = "${passion.title} roadmap synced: ${passion.examIds.size} exams & $addedCount tasks!"
+        }
+    }
+
+    fun syncTargetJobRoadmap(job: CareerJobProfile) {
+        viewModelScope.launch {
+            localCache.setTargetJob(job.id)
+            if (job.requiredExamIds.isNotEmpty()) {
+                val updatedExams = localCache.addExams(job.requiredExamIds)
+                if (!currentUserId.isNullOrBlank()) {
+                    repository.updateUserFields(mapOf("preparingExamIds" to updatedExams.toList()))
+                }
+            }
+            val currentGoals = goals.value.toMutableList()
+            val completedSkills = studentState.value.completedSkillIds
+            val missingSkills = job.topSkillIds
+                .filter { it !in completedSkills }
+                .mapNotNull { CareersData.skillById(it) }
+
+            val today = todayIso()
+            var addedCount = 0
+            missingSkills.forEach { skill ->
+                val title = "Build skill: ${skill.name}".take(160)
+                if (currentGoals.none { it.title.equals(title, ignoreCase = true) }) {
+                    val item = LocalGoalItem(
+                        id = "goal_road_${skill.id}",
+                        title = title,
+                        category = "SKILL",
+                        dueDate = today,
+                        completed = false,
+                        reminderEnabled = false
+                    )
+                    currentGoals.add(0, item)
+                    if (!currentUserId.isNullOrBlank()) repository.upsertGoal(item)
+                    addedCount++
+                }
+            }
+            val examSummaryTitle = "Prep for ${job.role}: ${job.recruitmentRoute}".take(160)
+            if (currentGoals.none { it.title.equals(examSummaryTitle, ignoreCase = true) }) {
+                val item = LocalGoalItem(
+                    id = "goal_job_${job.id}",
+                    title = examSummaryTitle,
+                    category = "EXAM_PREP",
+                    dueDate = today,
+                    completed = false,
+                    reminderEnabled = false
+                )
+                currentGoals.add(0, item)
+                if (!currentUserId.isNullOrBlank()) repository.upsertGoal(item)
+                addedCount++
+            }
+            localCache.saveGoals(currentGoals)
+            _statusMessage.value = "Synced ${job.requiredExamIds.size} exams & $addedCount roadmap tasks!"
         }
     }
 
@@ -420,9 +617,66 @@ class DhaariViewModel(
         )
     }
 
-    fun setUserLocation(latLng: Pair<Double, Double>) {
+    fun setUserLocation(latLng: Pair<Double, Double>, label: String = "Live GPS", sortByDistance: Boolean = true) {
         _userLatLng.value = latLng
-        _discoverFilter.value = _discoverFilter.value.copy(sortBy = DiscoverSortOption.DISTANCE)
+        _locationLabel.value = label
+        if (sortByDistance) {
+            _discoverFilter.value = _discoverFilter.value.copy(sortBy = DiscoverSortOption.DISTANCE)
+        }
+    }
+
+    fun setCityLocationAnchor(city: String, sortByDistance: Boolean = true) {
+        val clean = city.trim().ifBlank { "Bengaluru" }
+        _userLatLng.value = LocationHelper.coordinatesForCity(clean)
+        _locationLabel.value = "Near $clean"
+        if (sortByDistance) {
+            _discoverFilter.value = _discoverFilter.value.copy(sortBy = DiscoverSortOption.DISTANCE)
+        }
+        _statusMessage.value = "Showing nearby institutions from $clean"
+    }
+
+    fun openNearbyDiscover(radiusKm: Int? = null) {
+        _discoverFilter.value = _discoverFilter.value.copy(
+            sortBy = DiscoverSortOption.DISTANCE,
+            maxDistanceKm = radiusKm
+        )
+    }
+
+    fun refreshLiveJobAlerts(showToast: Boolean = false) {
+        if (_alertsLoading.value) return
+        viewModelScope.launch {
+            _alertsLoading.value = true
+            _alertsError.value = null
+            val result = JobPortalFetcher.fetchLiveJobAlerts()
+            if (result.alerts.isNotEmpty()) {
+                _liveJobAlerts.value = result.alerts
+                _alertsLastSynced.value = result.fetchedAtLabel
+                localCache.saveCachedJobAlerts(result.alerts, result.fetchedAtLabel)
+                if (result.failedSources.isNotEmpty()) {
+                    _alertsError.value = "Partial sync (offline or blocked: ${result.failedSources.joinToString()})"
+                }
+                if (showToast) {
+                    _statusMessage.value = "Updated ${result.alerts.size} job notices from portals"
+                }
+            } else {
+                _alertsError.value = "Live feed temporarily unreachable (${result.failedSources.joinToString()}). Tap any portal card below to view directly."
+                if (showToast) {
+                    _statusMessage.value = "Could not reach live job feeds — check internet or open portal links"
+                }
+            }
+            _alertsLoading.value = false
+        }
+    }
+
+    fun addGoalFromJobAlert(alert: LiveJobAlert) {
+        val title = "Apply/Track (${alert.sourceName}): ${alert.title}".take(160)
+        addOrUpdateGoal(
+            existingId = null,
+            title = title,
+            category = "APPLICATION",
+            dueDate = todayIso(),
+            reminderEnabled = false
+        )
     }
 
     fun loadReviewsForInstitution(institutionId: String) {
@@ -453,7 +707,19 @@ class DhaariViewModel(
         pros: String,
         cons: String
     ) {
+        val now = System.currentTimeMillis()
+        val elapsedSec = (now - lastReviewSubmitAtMs) / 1000
+        if (lastReviewSubmitAtMs > 0 && elapsedSec < 30) {
+            _statusMessage.value = "Please wait ${30 - elapsedSec}s before submitting another review."
+            return
+        }
+        val cleanText = text.trim()
+        if (cleanText.length < 5) {
+            _statusMessage.value = "Please write at least 5 characters in your review."
+            return
+        }
         viewModelScope.launch {
+            lastReviewSubmitAtMs = System.currentTimeMillis()
             val authorName = studentState.value.name.ifBlank { "Student" }
             val result = repository.submitReview(
                 institutionId = institutionId,
@@ -461,7 +727,7 @@ class DhaariViewModel(
                 rating = rating,
                 course = course,
                 year = year,
-                text = text,
+                text = cleanText,
                 pros = pros,
                 cons = cons
             )

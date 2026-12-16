@@ -2,6 +2,7 @@ package com.example
 
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.isSystemInDarkTheme
@@ -14,13 +15,12 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.Explore
+import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.MoreHoriz
-import androidx.compose.material.icons.filled.Quiz
 import androidx.compose.material.icons.filled.School
+import androidx.compose.material.icons.filled.WorkOutline
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
@@ -38,13 +38,11 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
-import androidx.credentials.CredentialManager
 import androidx.lifecycle.ViewModelProvider.AndroidViewModelFactory.Companion.APPLICATION_KEY
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -54,19 +52,19 @@ import com.example.data.AiHelperRepository
 import com.example.data.DhaariRepository
 import com.example.data.LocalCacheStore
 import com.example.data.LocalizationProvider
-import com.example.firebase.attemptAutoSignIn
 import com.example.firebase.configureAppCheck
 import com.example.ui.DhaariViewModel
 import com.example.ui.components.DhaariTopBrandHeader
 import com.example.ui.components.OfflineBanner
+import com.example.ui.screens.CareersScreen
 import com.example.ui.screens.DiscoverScreen
-import com.example.ui.screens.ExamsScreen
 import com.example.ui.screens.ExploreScreen
+import com.example.ui.screens.HomeScreen
 import com.example.ui.screens.MoreScreen
 import com.example.ui.screens.OnboardingScreen
-import com.example.ui.screens.PlannerScreen
 import com.example.ui.screens.SplashScreen
 import com.example.ui.theme.DhaariTheme
+import com.example.util.LocationHelper
 import com.example.util.NetworkMonitor
 import com.google.firebase.Firebase
 import com.google.firebase.FirebaseApp
@@ -104,7 +102,6 @@ class MainActivity : ComponentActivity() {
 @Composable
 fun DhaariRootApp(auth: FirebaseAuth? = null) {
     val context = LocalContext.current
-    val scope = rememberCoroutineScope()
     val firebaseAvailable = remember(context) {
         FirebaseApp.getApps(context).isNotEmpty() || FirebaseApp.initializeApp(context) != null
     }
@@ -114,18 +111,6 @@ fun DhaariRootApp(auth: FirebaseAuth? = null) {
     val currentUser by (resolvedAuth?.authStateFlow() ?: flowOf(null))
         .collectAsStateWithLifecycle(initialValue = resolvedAuth?.currentUser)
     val uidKey = currentUser?.uid ?: "guest"
-
-    LaunchedEffect(resolvedAuth) {
-        if (resolvedAuth != null && resolvedAuth.currentUser == null) {
-            attemptAutoSignIn(
-                context = context,
-                credentialManager = CredentialManager.create(context),
-                onAuthSuccess = {},
-                onUnauthenticated = {},
-                scope = scope
-            )
-        }
-    }
 
     key(uidKey) {
         val viewModel: DhaariViewModel = viewModel(
@@ -169,7 +154,20 @@ private fun DhaariAppShell(
     val aiState by viewModel.aiState.collectAsStateWithLifecycle()
     val statusMessage by viewModel.statusMessage.collectAsStateWithLifecycle()
     val discoverFilter by viewModel.discoverFilter.collectAsStateWithLifecycle()
-    val userLatLng by viewModel.userLatLng.collectAsStateWithLifecycle()
+    val effectiveLatLng by viewModel.effectiveLatLng.collectAsStateWithLifecycle()
+    val effectiveLocationLabel by viewModel.effectiveLocationLabel.collectAsStateWithLifecycle()
+    val liveJobAlerts by viewModel.liveJobAlerts.collectAsStateWithLifecycle()
+    val alertsLoading by viewModel.alertsLoading.collectAsStateWithLifecycle()
+    val alertsLastSynced by viewModel.alertsLastSynced.collectAsStateWithLifecycle()
+    val alertsError by viewModel.alertsError.collectAsStateWithLifecycle()
+
+    LaunchedEffect(studentState.onboardingCompleted) {
+        if (studentState.onboardingCompleted && LocationHelper.hasLocationPermission(context)) {
+            LocationHelper.getLastKnownLatLng(context)?.let { gpsLatLng ->
+                viewModel.setUserLocation(gpsLatLng, "Live GPS", sortByDistance = false)
+            }
+        }
+    }
 
     val onlineFlow by NetworkMonitor.observeOnline(context).collectAsStateWithLifecycle(
         initialValue = NetworkMonitor.isCurrentlyOnline(context)
@@ -188,6 +186,9 @@ private fun DhaariAppShell(
 
     var showSplash by remember { mutableStateOf(true) }
     var selectedTab by remember { mutableIntStateOf(0) }
+    var careersSubTab by remember { mutableIntStateOf(0) }
+    var activePassionId by remember { mutableStateOf("police_ips") }
+    var moreSubTab by remember { mutableIntStateOf(0) }
     val snackbarHostState = remember { SnackbarHostState() }
 
     LaunchedEffect(statusMessage) {
@@ -206,30 +207,28 @@ private fun DhaariAppShell(
             return@DhaariTheme
         }
 
-        if (!studentState.onboardingCompleted && currentUser == null) {
+        if (!studentState.onboardingCompleted) {
             OnboardingScreen(
                 strings = strings,
-                initialName = studentState.name,
-                initialBoard = studentState.board,
-                initialGoal = studentState.goal,
-                initialLang = studentState.language,
+                initialState = studentState,
+                institutions = institutions,
                 onToggleLanguage = { viewModel.setLanguage(it) },
-                onCompleteGuest = { name, board, goal ->
-                    viewModel.saveOnboarding(name, board, goal)
-                },
-                onGoogleAuthSuccess = { name, board, goal ->
-                    viewModel.saveOnboarding(name, board, goal)
-                },
-                onAuthError = { err -> viewModel.showMessage(err) }
+                onCompleteOnboarding = { profile ->
+                    viewModel.saveFullProfile(profile)
+                }
             )
             return@DhaariTheme
         }
 
+        BackHandler(enabled = selectedTab != 0) {
+            selectedTab = 0
+        }
+
         val navItems = listOf(
-            Triple(0, strings.tabExplore, Icons.Default.Explore),
-            Triple(1, strings.tabDiscover, Icons.Default.School),
-            Triple(2, strings.tabPlanner, Icons.Default.CalendarMonth),
-            Triple(3, strings.tabExams, Icons.Default.Quiz),
+            Triple(0, strings.tabHome, Icons.Default.Home),
+            Triple(1, strings.tabExplore, Icons.Default.Explore),
+            Triple(2, strings.tabCareers, Icons.Default.WorkOutline),
+            Triple(3, strings.tabDiscover, Icons.Default.School),
             Triple(4, strings.tabMore, Icons.Default.MoreHoriz)
         )
 
@@ -293,27 +292,103 @@ private fun DhaariAppShell(
 
                         Box(modifier = Modifier.weight(1f)) {
                             when (selectedTab) {
-                                0 -> ExploreScreen(
+                                0 -> HomeScreen(
+                                    strings = strings,
+                                    studentState = studentState,
+                                    goals = goals,
+                                    institutions = institutions,
+                                    userLatLng = effectiveLatLng,
+                                    locationLabel = effectiveLocationLabel,
+                                    onToggleSkill = { viewModel.toggleSkill(it) },
+                                    onToggleExam = { viewModel.toggleExamPreparing(it) },
+                                    onToggleGoal = { viewModel.toggleGoalCompleted(it) },
+                                    onSaveGoal = { id, title, cat, due, rem ->
+                                        viewModel.addOrUpdateGoal(id, title, cat, due, rem)
+                                    },
+                                    onOpenPassionPath = { passionId ->
+                                        activePassionId = passionId
+                                        careersSubTab = 0
+                                        selectedTab = 2
+                                    },
+                                    onOpenDiscoverNearby = {
+                                        viewModel.openNearbyDiscover(null)
+                                        selectedTab = 3
+                                    },
+                                    onNavigateToTarget = { target ->
+                                        when (target) {
+                                            "EXPLORE" -> selectedTab = 1
+                                            "PASSIONS" -> {
+                                                careersSubTab = 0
+                                                selectedTab = 2
+                                            }
+                                            "CAREERS" -> {
+                                                careersSubTab = 1
+                                                selectedTab = 2
+                                            }
+                                            "DISCOVER" -> selectedTab = 3
+                                            "PLANNER" -> {
+                                                moreSubTab = 0
+                                                selectedTab = 4
+                                            }
+                                            "EXAMS" -> {
+                                                moreSubTab = 1
+                                                selectedTab = 4
+                                            }
+                                            "MORE" -> {
+                                                moreSubTab = 2
+                                                selectedTab = 4
+                                            }
+                                        }
+                                    }
+                                )
+                                1 -> ExploreScreen(
                                     strings = strings,
                                     studentState = studentState,
                                     onToggleBookmark = { viewModel.toggleBookmarkPath(it) },
                                     onToggleSkill = { viewModel.toggleSkill(it) },
                                     onFindColleges = { level, stream ->
                                         viewModel.applyExplorePresetToDiscover(level, stream)
-                                        selectedTab = 1
+                                        selectedTab = 3
                                     }
                                 )
-                                1 -> DiscoverScreen(
+                                2 -> CareersScreen(
+                                    strings = strings,
+                                    studentState = studentState,
+                                    selectedSubTab = careersSubTab,
+                                    onSelectSubTab = { careersSubTab = it },
+                                    activePassionId = activePassionId,
+                                    onSelectPassionId = { activePassionId = it },
+                                    onTogglePassion = { viewModel.togglePassionChoice(it) },
+                                    onSyncPassionRoadmap = { viewModel.syncPassionRoadmap(it) },
+                                    onToggleSkill = { viewModel.toggleSkill(it) },
+                                    onToggleExam = { viewModel.toggleExamPreparing(it) },
+                                    onSetTargetJob = { viewModel.setTargetJob(it) },
+                                    onSyncTargetJobRoadmap = { viewModel.syncTargetJobRoadmap(it) },
+                                    liveJobAlerts = liveJobAlerts,
+                                    alertsLoading = alertsLoading,
+                                    alertsLastSynced = alertsLastSynced,
+                                    alertsError = alertsError,
+                                    onRefreshAlerts = { viewModel.refreshLiveJobAlerts(it) },
+                                    onSaveAlertToPlanner = { viewModel.addGoalFromJobAlert(it) }
+                                )
+                                3 -> DiscoverScreen(
                                     strings = strings,
                                     institutions = institutions,
                                     filterState = discoverFilter,
                                     shortlistedIds = studentState.shortlistedCollegeIds,
-                                    userLatLng = userLatLng,
+                                    userLatLng = effectiveLatLng,
+                                    locationLabel = effectiveLocationLabel,
+                                    studentCity = studentState.city,
                                     isSignedIn = currentUser != null,
                                     reviews = reviews,
                                     aiState = aiState,
                                     onUpdateFilter = { viewModel.updateDiscoverFilter(it) },
-                                    onSetUserLocation = { viewModel.setUserLocation(it) },
+                                    onSetUserLocation = { latLng, label, sortByDist ->
+                                        viewModel.setUserLocation(latLng, label, sortByDist)
+                                    },
+                                    onSelectCityAnchor = { city ->
+                                        viewModel.setCityLocationAnchor(city, sortByDistance = true)
+                                    },
                                     onToggleShortlist = { viewModel.toggleShortlist(it) },
                                     onOpenInstitutionReviews = { viewModel.loadReviewsForInstitution(it) },
                                     onSubmitReview = { instId, rating, course, year, text, pros, cons ->
@@ -332,23 +407,10 @@ private fun DhaariAppShell(
                                     onResetAi = { viewModel.resetAiState() },
                                     onShowMessage = { viewModel.showMessage(it) }
                                 )
-                                2 -> PlannerScreen(
-                                    strings = strings,
-                                    goals = goals,
-                                    streakDays = studentState.streakDays,
-                                    onSaveGoal = { id, title, cat, due, rem ->
-                                        viewModel.addOrUpdateGoal(id, title, cat, due, rem)
-                                    },
-                                    onToggleGoal = { viewModel.toggleGoalCompleted(it) },
-                                    onDeleteGoal = { viewModel.deleteGoal(it) }
-                                )
-                                3 -> ExamsScreen(
-                                    strings = strings,
-                                    preparingExamIds = studentState.preparingExamIds,
-                                    onTogglePreparing = { viewModel.toggleExamPreparing(it) }
-                                )
                                 4 -> MoreScreen(
                                     strings = strings,
+                                    selectedSubTab = moreSubTab,
+                                    onSelectSubTab = { moreSubTab = it },
                                     studentState = studentState,
                                     goals = goals,
                                     institutions = institutions,
@@ -357,7 +419,14 @@ private fun DhaariAppShell(
                                     isAdmin = isAdmin,
                                     adminReviews = adminReviews,
                                     adminReports = adminReports,
+                                    onSaveGoal = { id, title, cat, due, rem ->
+                                        viewModel.addOrUpdateGoal(id, title, cat, due, rem)
+                                    },
+                                    onToggleGoal = { viewModel.toggleGoalCompleted(it) },
+                                    onDeleteGoal = { viewModel.deleteGoal(it) },
+                                    onToggleExamPreparing = { viewModel.toggleExamPreparing(it) },
                                     onToggleDocChecked = { viewModel.toggleDocumentChecked(it) },
+                                    onSaveProfile = { viewModel.saveFullProfile(it) },
                                     onSetLanguage = { viewModel.setLanguage(it) },
                                     onSetThemeMode = { viewModel.setThemeMode(it) },
                                     onExportJson = { viewModel.exportProgressJson() },
@@ -371,7 +440,7 @@ private fun DhaariAppShell(
                                         viewModel.moderateReviewAsAdmin(revId, st)
                                     },
                                     onShowMessage = { viewModel.showMessage(it) },
-                                    onJumpToExplore = { selectedTab = 0 }
+                                    onJumpToExplore = { selectedTab = 1 }
                                 )
                             }
                         }

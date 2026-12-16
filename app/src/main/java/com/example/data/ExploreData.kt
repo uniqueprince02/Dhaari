@@ -474,6 +474,39 @@ object ExploreData {
             ),
             discoverStreamTag = "Diploma"
         ),
+        ExplorePath(
+            id = "dip_fashion",
+            route = RouteType.DIPLOMA,
+            category = "Design & Apparel Diploma",
+            title = "Diploma in Apparel Design & Fabrication (ADFT)",
+            subtitle = "Fashion illustration, garment construction, textile CAD & boutique entrepreneurship",
+            duration = "3 Years (6 Semesters)",
+            eligibility = "Pass in 10th (SSLC / CBSE) with 35%+ aggregate (Karnataka DTE Polytechnic merit).",
+            lateralEntryHighlight = "Creative Career Launch: Direct apparel industry jobs, NIFT lateral/B.Des prep, or own fashion studio!",
+            entranceExams = listOf("DTE Karnataka Merit Counselling", "NIFT / NID Lateral / B.Des"),
+            higherEducationOptions = listOf(
+                "B.Des Fashion Design / B.Sc Fashion & Apparel Design",
+                "NIFT / NID Postgraduate Diploma tracks",
+                "Boutique & D2C Fashion Brand Entrepreneurship"
+            ),
+            careerOptions = listOf(
+                "Fashion Designer & Apparel Merchandiser",
+                "Pattern Master & Garment CAD Specialist",
+                "Costume Stylist / Boutique Founder"
+            ),
+            skills = listOf(
+                SkillItem("dfash_1", "Fashion Sketching & Draping", "Draw croquis figures and drape silhouettes on dress forms."),
+                SkillItem("dfash_2", "Pattern Making & Tailoring", "Draft, cut, and stitch custom ethnic and western garments."),
+                SkillItem("dfash_3", "Textile Testing & Surface Design", "Identify fabrics, natural dyes, embroidery, and CAD prints.")
+            ),
+            timeline = listOf(
+                TimelineStep("10th Pass", "SSLC / CBSE", "DTE Polytechnic ADFT / Costume Design seat"),
+                TimelineStep("3 Years", "Diploma Fashion / ADFT", "Garment studio, CAD labs & fashion show portfolio"),
+                TimelineStep("Choice", "Apparel Brand / B.Des / Studio", "Join export house, pursue B.Des, or start a label"),
+                TimelineStep("Growth", "Lead Designer / Founder", "Apparel exports, retail brands or creative studio")
+            ),
+            discoverStreamTag = "Design"
+        ),
 
         // --- ITI TRADES ---
         ExplorePath(

@@ -119,7 +119,7 @@ fun DhaariTopBrandHeader(
             shape = RoundedCornerShape(50)
         ) {
             Text(
-                text = if (studentName.isNotBlank()) studentName.take(16) else if (isSignedIn) "Synced" else "Guest",
+                text = if (studentName.isNotBlank()) studentName.take(16) else if (isSignedIn) "Synced" else "On-Device",
                 style = MaterialTheme.typography.labelMedium,
                 color = if (isSignedIn) MaterialTheme.colorScheme.onTertiaryContainer else MaterialTheme.colorScheme.onSecondaryContainer,
                 modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)

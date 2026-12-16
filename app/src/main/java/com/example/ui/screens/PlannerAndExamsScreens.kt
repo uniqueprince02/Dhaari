@@ -71,6 +71,7 @@ import com.example.util.openExternalUrl
 private val goalCategories = listOf(
     "STUDY" to "Study",
     "EXAM_PREP" to "Exam prep",
+    "SKILL" to "Skill",
     "PROJECT" to "Project",
     "APPLICATION" to "Application"
 )
@@ -297,7 +298,7 @@ fun PlannerScreen(
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun GoalEditorDialog(
+fun GoalEditorDialog(
     initial: LocalGoalItem?,
     onDismiss: () -> Unit,
     onSave: (title: String, category: String, dueDate: String, reminder: Boolean) -> Unit
@@ -368,12 +369,15 @@ fun ExamsScreen(
     onTogglePreparing: (String) -> Unit
 ) {
     val context = LocalContext.current
-    val routes = listOf("All", "PUC Science", "PUC Commerce/Arts", "Diploma", "Graduates")
+    val routes = listOf("All", "Govt Jobs", "PUC Science", "PUC Commerce/Arts", "Diploma", "ITI", "Graduates")
     var selectedRoute by remember { mutableStateOf("All") }
 
     val filteredExams = remember(selectedRoute) {
-        if (selectedRoute == "All") ExamsAndResourcesData.exams
-        else ExamsAndResourcesData.exams.filter { selectedRoute in it.routeTags }
+        when (selectedRoute) {
+            "All" -> ExamsAndResourcesData.exams
+            "Govt Jobs" -> ExamsAndResourcesData.exams.filter { "GOVERNMENT_JOB" in it.goalTags }
+            else -> ExamsAndResourcesData.exams.filter { selectedRoute in it.routeTags }
+        }
     }
 
     LazyColumn(
@@ -444,6 +448,8 @@ fun ExamsScreen(
                     }
 
                     Text("Who it is for: ${exam.whoIsItFor}", style = MaterialTheme.typography.bodySmall)
+                    Text("Eligibility: ${exam.eligibility}", style = MaterialTheme.typography.bodySmall)
+                    Text("Syllabus: ${exam.syllabusOverview}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     Text(
                         exam.highlights,
                         style = MaterialTheme.typography.bodySmall,

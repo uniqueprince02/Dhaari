@@ -18,12 +18,15 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import android.content.Intent
+import android.net.Uri
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.AddTask
 import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.BookmarkBorder
 import androidx.compose.material.icons.filled.Call
+import androidx.compose.material.icons.filled.Directions
 import androidx.compose.material.icons.filled.Flag
 import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.Quiz
@@ -162,16 +165,34 @@ fun InstitutionDetailScreen(
                             )
                         }
 
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
                             OutlinedButton(onClick = { openExternalUrl(context, institution.website) }) {
                                 Icon(Icons.Default.Language, contentDescription = null, modifier = Modifier.size(16.dp))
                                 Spacer(Modifier.width(4.dp))
-                                Text("Official Website")
+                                Text("Website")
                             }
                             OutlinedButton(onClick = { dialPhone(context, institution.phone) }) {
                                 Icon(Icons.Default.Call, contentDescription = null, modifier = Modifier.size(16.dp))
                                 Spacer(Modifier.width(4.dp))
                                 Text("Call")
+                            }
+                            OutlinedButton(
+                                onClick = {
+                                    val uri = Uri.parse(
+                                        "geo:${institution.latitude},${institution.longitude}?q=${institution.latitude},${institution.longitude}(${Uri.encode(institution.name)})"
+                                    )
+                                    runCatching {
+                                        context.startActivity(Intent(Intent.ACTION_VIEW, uri))
+                                    }
+                                },
+                                modifier = Modifier.testTag("inst_directions_button")
+                            ) {
+                                Icon(Icons.Default.Directions, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text("Directions")
                             }
                         }
                     }

@@ -714,5 +714,5 @@ object InstitutionData {
                 "Apply through MCC All India Quota 100% Central Institutes counselling."
             )
         )
-    )
+    ) + MoreInstitutionData.institutions
 }
