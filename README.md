@@ -1,4 +1,4 @@
-# Dhaari (ದಾರಿ) — Your path after 10th
+# Dhaari (ದಾರಿ) — Build Your Right Path
 
 Dhaari is an Android student roadmap, skills checklist, exam tracker, and institution discovery guide for India, starting with Karnataka.
 
